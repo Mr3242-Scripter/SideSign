@@ -170,6 +170,10 @@ public enum GrandSlamAuthErrorCodes {
     public static let tooManyCodesRequested               = -20102
     public static let tooManyAttempts                     = -21668
     public static let rateLimited                         = -22411
+    /// Apple refusing the anisette identity itself ("possible environment
+    /// mismatch"), before the account/password are looked at. SideInstaller
+    /// makes new identities with a serial number to get past this.
+    public static let environmentMismatch                 = -29004
 }
 
 public enum DeveloperPortalResultCodes {
