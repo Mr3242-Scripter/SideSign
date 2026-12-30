@@ -35,7 +35,12 @@ public extension DeveloperPortal {
 
         // SideInstaller AnisetteData::get_client_provided_data — only these anisette fields in CPD.
         // Extra LU/RINFO/SRL/Client-Time in CPD has been correlated with -80045 on mismatched builds.
-        let clientDictionary: [String: any Sendable] = [
+        // SRL is the exception when the identity was made with one (SideInstaller
+        // PROVISIONING_SERIAL / a hand-set serial): it signs in with the serial it
+        // was provisioned with. Identities made without one carry "0" here and
+        // send nothing, exactly as before.
+        let identitySerial = anisetteData.serialNumber.trimmingCharacters(in: .whitespacesAndNewlines)
+        var clientDictionary: [String: any Sendable] = [
             "bootstrap": true,
             "icscrec": true,
             "pbe": false,
@@ -46,6 +51,9 @@ public extension DeveloperPortal {
             "X-Apple-I-MD": anisetteData.oneTimePassword,
             "X-Apple-I-MD-M": anisetteData.machineID,
         ]
+        if !identitySerial.isEmpty && identitySerial != "0" {
+            clientDictionary["X-Apple-I-SRL-NO"] = identitySerial
+        }
 
         guard let srpClient = SRPClient(),
               let publicKey = srpClient.startAuthentication()
@@ -395,8 +403,9 @@ public extension DeveloperPortal {
         let currentMacUA = userAgent
 
         func applyGrandSlamHeaders(_ req: inout URLRequest, clientInfo: String, userAgent: String) {
-            // SideInstaller GrandSlam base_headers + get_headers (Device-Id, MD, MD-M only)
-            let allHeaders: [String: String] = [
+            // SideInstaller GrandSlam base_headers + get_headers (Device-Id, MD, MD-M only),
+            // plus SRL-NO when the identity was made with a serial (see cpd above).
+            var allHeaders: [String: String] = [
                 "Content-Type": "text/x-xml-plist",
                 "Accept": "text/x-xml-plist",
                 "User-Agent": userAgent,
@@ -408,6 +417,10 @@ public extension DeveloperPortal {
                 "X-Apple-I-MD-M": anisetteData.machineID,
                 "Connection": "close",
             ]
+            let serial = anisetteData.serialNumber.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !serial.isEmpty && serial != "0" {
+                allHeaders["X-Apple-I-SRL-NO"] = serial
+            }
             allHeaders.forEach { req.setValue($1, forHTTPHeaderField: $0) }
         }
 
@@ -497,8 +510,9 @@ public extension DeveloperPortal {
             case GrandSlamAuthErrorCodes.incorrectVerificationCode:
                 throw DeveloperPortalError.incorrectVerificationCode(cause: errorDesc)
             default:
-                // -80045 / -80046 = anisette identity rejected — drop saved adi so next attempt can provision clean
-                if errorCode == -80045 || errorCode == -80046 || errorCode == 80045 || errorCode == 80046 {
+                // -80045 / -80046 / -29004 = anisette identity rejected — drop saved adi so next attempt can provision clean
+                if errorCode == -80045 || errorCode == -80046 || errorCode == 80045 || errorCode == 80046
+                    || errorCode == GrandSlamAuthErrorCodes.environmentMismatch {
                     UserDefaults.standard.removeObject(forKey: "SideSign.anisetteAdiBlob")
                     UserDefaults.standard.removeObject(forKey: "anisetteAdiBlob")
                     debugLog("[SideSign] Cleared adi blob after \(errorCode) — reset adi.pb in SideStore and retry once on a Mac server")
